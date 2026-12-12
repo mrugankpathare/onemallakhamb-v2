@@ -11,6 +11,7 @@ rules module, and writes an audit entry in the same transaction.
 | `packages/scoring` | Competition rules as one tested module, plus the Firestore data model. Shared by web and functions. See `NOTES.md` for differences from the old site. |
 | `packages/functions` | Cloud Functions (region `asia-south1`). `submitScore` is the only way a score is written. |
 | `packages/web` | React app. Routes: `/`, `/c/:compId`, `/c/:compId/:groupId`, `/profile`, `/admin`. |
+| `packages/migrate` | Converts old competitions into the new layout. Dry run by default; checks every stored score against the new rules and reports differences. |
 | `firestore.rules` | Public read of published competitions; no client writes at all. |
 
 ## Running locally

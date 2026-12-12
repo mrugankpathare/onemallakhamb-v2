@@ -4,3 +4,5 @@ dist
 .firebase
 *.log
 packages/functions/lib
+migration-report.json
+*-sa.json
