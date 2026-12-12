@@ -24,6 +24,7 @@ export function Competition() {
         {groups.data.map((g) => (
           <li key={g.id}>
             <Link to={`/c/${compId}/${g.id}`}>{g.label}</Link>{' '}
+            <Link to={`/c/${compId}/${g.id}/score`}>score</Link>{' '}
             <small>{g.phase === 'comp1_scoring' ? 'Live' : g.phase === 'complete' ? 'Final' : 'Finals'}</small>
           </li>
         ))}

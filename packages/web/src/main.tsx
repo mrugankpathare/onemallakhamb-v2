@@ -6,6 +6,8 @@ import { Lobby } from './routes/Lobby';
 import { Competition } from './routes/Competition';
 import { GroupLeaderboard } from './routes/GroupLeaderboard';
 import { Placeholder } from './routes/Placeholder';
+import { ScoringConsole } from './routes/ScoringConsole';
+import { AuthProvider } from './lib/auth';
 
 const router = createBrowserRouter([
   {
@@ -14,6 +16,7 @@ const router = createBrowserRouter([
       { path: '/', element: <Lobby /> },
       { path: '/c/:compId', element: <Competition /> },
       { path: '/c/:compId/:groupId', element: <GroupLeaderboard /> },
+      { path: '/c/:compId/:groupId/score', element: <ScoringConsole /> },
       { path: '/profile', element: <Placeholder title="Profile" /> },
       { path: '/admin', element: <Placeholder title="Admin" /> },
       { path: '*', element: <Placeholder title="Page not found" /> },
@@ -23,6 +26,8 @@ const router = createBrowserRouter([
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <AuthProvider>
+      <RouterProvider router={router} />
+    </AuthProvider>
   </StrictMode>,
 );
