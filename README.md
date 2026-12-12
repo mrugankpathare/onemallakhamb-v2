@@ -1,15 +1,27 @@
 # OneMallakhamb v2
 
-Rebuild of OneMallakhamb on TypeScript, React, Vite and Firebase (Cloud Functions for all writes).
+Rebuild of OneMallakhamb on TypeScript, React, Vite and Firebase. Browsers only read data; every
+write goes through a Cloud Function that checks permissions, calculates the score with the shared
+rules module, and writes an audit entry in the same transaction.
 
 ## Layout
 
-- `packages/scoring`: the competition rules as one tested module, shared by the web app and the server functions. See `packages/scoring/NOTES.md` for where it differs from the old site.
+| Path | What |
+|---|---|
+| `packages/scoring` | Competition rules as one tested module, plus the Firestore data model. Shared by web and functions. See `NOTES.md` for differences from the old site. |
+| `packages/functions` | Cloud Functions (region `asia-south1`). `submitScore` is the only way a score is written. |
+| `packages/web` | React app. Routes: `/`, `/c/:compId`, `/c/:compId/:groupId`, `/profile`, `/admin`. |
+| `firestore.rules` | Public read of published competitions; no client writes at all. |
 
-## Commands
+## Running locally
 
 ```sh
 npm install
 npm test
 npm run typecheck
+cp packages/web/.env.example packages/web/.env.local   # fill in the TEST project's web config
+npx firebase-tools emulators:start                     # in one terminal
+npm run dev --workspace @onemallakhamb/web             # in another
 ```
+
+Never point a dev build at the live `mallakkhamb` project.
