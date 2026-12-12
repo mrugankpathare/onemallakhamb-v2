@@ -111,6 +111,7 @@ export type AuditAction =
   | 'group.declare'
   | 'group.format'
   | 'group.rankOverride'
+  | 'group.scorers'
   | 'entry.create'
   | 'entry.update'
   | 'competition.update';

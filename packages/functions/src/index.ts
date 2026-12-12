@@ -129,3 +129,5 @@ export const submitScore = onCall<SubmitScoreRequest>(async (req) => {
     return { version: next.version, result };
   });
 });
+
+export { declareStage, lockStage, setRankOverrides, setScorers, submitJudgeFormat, unlockStage } from './groupAdmin';
