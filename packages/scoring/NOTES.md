@@ -1,0 +1,14 @@
+# Scoring rules: differences from the current site
+
+The module ports the rules in the old `app.js` (`calculateScores`, `getQualifiers`,
+`isHangingEligible`, `getTeamStandingsHtml`, the overall-championship block in
+`displayFancyResults`, and the declare logic in the lock handler). These are the places
+where the old site was inconsistent or fragile, and what the new module does.
+
+| # | Old behaviour | New module | Status |
+|---|---|---|---|
+| 1 | Past-results / player-record ranks (`computeCompetitionRanks`) always add Hanging, even for groups without it, and use the max team size (default 6) for team totals. The live page uses Hanging eligibility and the "best N" setting (default 5). | One rule everywhere: Hanging only if eligible, team total = best N. | Matches live page |
+| 2 | Live leaderboard sorts equal totals with no tie-breaker (order is arbitrary). Only qualifiers use the tie-breaker. | Leaderboard uses the same tie-breaker as qualifiers. Equal score **and** tie-breaker share a rank (1, 2, 2, 4). | **Needs confirmation** |
+| 3 | 4-judge score with a blank superior mark gives a NaN tie-breaker, which breaks sorting. | Blank superior counts as 0; the scoring console will require it. | Fix |
+| 4 | Scores compared as raw floats, so 8.300000001 beats 8.3. | Compared at 3 decimals, as displayed. | Fix |
+| 5 | Overall championship groups by age group only, so boys and girls of the same age group are pooled into one child team. | Same as old for now. | **Needs confirmation** |
