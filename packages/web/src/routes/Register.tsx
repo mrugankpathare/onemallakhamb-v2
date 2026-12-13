@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { collection, doc, query, where } from 'firebase/firestore';
 import { type Apparatus, type Competition, type Entry, ageGroupLabel } from '@onemallakhamb/scoring';
 import { db } from '../lib/firebase';
-import { call } from '../lib/call';
+import { registerTeam } from '../lib/actions';
 import { useAuth } from '../lib/auth';
 import { useLiveDoc, useLiveQuery } from '../lib/useLive';
 
@@ -106,8 +106,8 @@ export function Register() {
           setMsg('');
           try {
             const rows = [...Object.values(edits), ...newRows.filter((r) => r.athleteName.trim())];
-            const res = await call<unknown, { results: { action: string }[] }>('registerTeam', { compId, team: team.trim(), rows });
-            setMsg(`Saved: ${res.results.filter((r) => r.action === 'created').length} added, ${res.results.filter((r) => r.action === 'updated').length} updated.`);
+            const results = await registerTeam(compId, team.trim(), rows);
+            setMsg(`Saved: ${results.filter((r) => r.action === 'created').length} added, ${results.filter((r) => r.action === 'updated').length} updated.`);
             setNewRows([]);
             setEdits({});
           } catch (e) {

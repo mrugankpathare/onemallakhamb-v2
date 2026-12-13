@@ -14,12 +14,13 @@ import {
   calculateScore,
   isHangingEligible,
   scoreId,
+  scoreResult,
 } from '@onemallakhamb/scoring';
 import { db } from '../lib/firebase';
 import { useAuth } from '../lib/auth';
 import { useLiveDoc, useLiveQuery } from '../lib/useLive';
-import { discard, enqueueScore, overwrite, usePendingScores } from '../lib/scoreQueue';
-import { call } from '../lib/call';
+import { discard, enqueueScore, overwrite, setQueueRoles, usePendingScores } from '../lib/scoreQueue';
+import { declareStage, lockStage, submitJudgeFormat, unlockStage } from '../lib/actions';
 
 const FIELDS: { key: keyof ScoreInputs; label: string; fourOnly?: boolean }[] = [
   { key: 'j1', label: 'J1' },
@@ -50,6 +51,7 @@ export function ScoringConsole() {
   const scores = useLiveQuery<ScoreDoc>(scoresQ);
   const pending = usePendingScores().filter((p) => p.compId === compId);
   const [editing, setEditing] = useState<Editing | null>(null);
+  setQueueRoles(claims);
 
   if (authLoading) return <p>Loading…</p>;
   if (!user) return <button onClick={signIn}>Sign in to score</button>;
@@ -93,7 +95,7 @@ export function ScoringConsole() {
           {p.status === 'conflict' && (
             <>
               {' '}
-              Their score: {p.current?.result.averageScore.toFixed(3)}. Yours: {calculateScore(p.inputs, g.judgeFormat).averageScore.toFixed(3)}.{' '}
+              Their score: {p.current ? scoreResult(p.current).averageScore.toFixed(3) : '–'}. Yours: {calculateScore(p.inputs, g.judgeFormat).averageScore.toFixed(3)}.{' '}
               <button onClick={() => overwrite(p.key)}>Overwrite with mine</button> <button onClick={() => discard(p.key)}>Keep theirs</button>
             </>
           )}
@@ -126,7 +128,7 @@ export function ScoringConsole() {
                   return (
                     <td key={a}>
                       <button onClick={() => setEditing({ entry: e, apparatus: a, existing: s })} style={{ minWidth: 80 }}>
-                        {p ? `${calculateScore(p.inputs, g.judgeFormat).averageScore.toFixed(3)} ⏳` : s ? s.result.averageScore.toFixed(3) : 'Score'}
+                        {p ? `${calculateScore(p.inputs, g.judgeFormat).averageScore.toFixed(3)} ⏳` : s ? scoreResult(s).averageScore.toFixed(3) : 'Score'}
                       </button>
                     </td>
                   );
@@ -222,11 +224,11 @@ function ScoreForm(props: {
 function OrganiserPanel({ compId, groupId, group, stage, isAdmin }: { compId: string; groupId: string; group: Group; stage: Stage; isAdmin: boolean }) {
   const [fmt, setFmt] = useState(group.judgeFormat);
   const [msg, setMsg] = useState('');
-  const run = async (name: string, data: Record<string, unknown>, confirmText?: string) => {
+  const run = async (action: () => Promise<unknown>, confirmText?: string) => {
     if (confirmText && !window.confirm(confirmText)) return;
     setMsg('');
     try {
-      await call(name, { compId, groupId, ...data });
+      await action();
     } catch (e) {
       setMsg((e as Error).message);
     }
@@ -240,17 +242,17 @@ function OrganiserPanel({ compId, groupId, group, stage, isAdmin }: { compId: st
             <option value="standard">4 judges + superior</option>
             <option value="3_judge">3 judges</option>
           </select>
-          <button onClick={() => run('submitJudgeFormat', { format: fmt })}>Submit format</button>
+          <button onClick={() => run(() => submitJudgeFormat(compId, groupId, fmt))}>Submit format</button>
         </>
       ) : (
         <span>Format: {group.judgeFormat === '3_judge' ? '3 judges' : '4 judges + superior'}</span>
       )}
       {!group.locked[stage] ? (
-        <button onClick={() => run('lockStage', { stage }, stage === 'comp1' ? 'Lock qualification? This picks the qualifiers.' : `Lock ${stage}?`)}>Lock {stage}</button>
+        <button onClick={() => run(() => lockStage(compId, groupId, stage), stage === 'comp1' ? 'Lock qualification? This picks the qualifiers.' : `Lock ${stage}?`)}>Lock {stage}</button>
       ) : (
-        isAdmin && <button onClick={() => run('unlockStage', { stage }, `Unlock ${stage}? This is recorded in the audit log.`)}>Unlock {stage}</button>
+        isAdmin && <button onClick={() => run(() => unlockStage(compId, groupId, stage), `Unlock ${stage}? This is recorded in the audit log.`)}>Unlock {stage}</button>
       )}
-      {group.phase === 'finals_scoring' && !group.declared.comp2 && <button onClick={() => run('declareStage', { stage: 'comp2' })}>Show final results</button>}
+      {group.phase === 'finals_scoring' && !group.declared.comp2 && <button onClick={() => run(() => declareStage(compId, groupId, 'comp2'))}>Show final results</button>}
       {msg && <span role="alert" style={{ color: '#a00' }}>{msg}</span>}
     </div>
   );

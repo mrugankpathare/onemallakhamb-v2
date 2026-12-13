@@ -13,6 +13,7 @@ import {
   isHangingEligible,
   medalFor,
   rankEntries,
+  scoreResult,
   stageTieBreaker,
   stageTotal,
   teamStandings,
@@ -32,7 +33,7 @@ function toEntryLike(entries: (Entry & { id: string })[], scores: ScoreDoc[]): E
     const e = byEntry.get(s.entryId);
     if (!e) continue;
     e.scores![s.stage] ??= {};
-    e.scores![s.stage]![s.apparatus] = s.result;
+    e.scores![s.stage]![s.apparatus] = scoreResult(s);
   }
   return [...byEntry.values()];
 }

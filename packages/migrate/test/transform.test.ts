@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateScore } from '@onemallakhamb/scoring';
+import { calculateScore, scoreResult } from '@onemallakhamb/scoring';
 import { type LegacyCompetition, migrateCompetition } from '../src/transform';
 
 const s4 = calculateScore({ j1: 8, j2: 8.5, j3: 9, j4: 7.5, superior: 8.6, time: 92 }, 'standard');
@@ -75,15 +75,14 @@ describe('migrateCompetition', () => {
   });
 
   it('creates one score doc per athlete × stage × apparatus, reading P and Pole keys and bare numbers', () => {
-    expect(m.scores['legacy-0_comp1_P']!.result.averageScore).toBeCloseTo(s4.averageScore);
+    expect(scoreResult(m.scores['legacy-0_comp1_P']!).averageScore).toBeCloseTo(s4.averageScore);
     expect(m.scores['legacy-0_comp1_P']!.inputs).toMatchObject({ j1: 8, j2: 8.5, j3: 9, j4: 7.5, superior: 8.6, time: 92 });
     expect(m.scores['legacy-0_comp1_P']!.updatedAt).toBe(5);
-    expect(m.scores['legacy-0_comp1_R']!.result.averageScore).toBe(8.2);
+    expect(scoreResult(m.scores['legacy-0_comp1_R']!).averageScore).toBe(8.2);
   });
 
-  it('keeps stored results but warns when they disagree with the rules', () => {
-    expect(m.scores['legacy-1_comp1_P']!.result.averageScore).toBe(9.9);
-    expect(m.warnings.some((w) => w.includes('Vihaan') && w.includes('stored 9.900'))).toBe(true);
+  it('warns when the old published total differs from what the rules give', () => {
+    expect(m.warnings.some((w) => w.includes('Vihaan') && w.includes('old site showed 9.900'))).toBe(true);
     expect(m.warnings.some((w) => w.includes('Aarav'))).toBe(false);
   });
 

@@ -1,15 +1,20 @@
 /**
- * Firestore data layout, shared by the web app and the server functions.
+ * Firestore data layout, shared by the web app, the migration script and firestore.rules.
  *
  *   competitions/{compId}                      Competition (settings only; public if published)
  *   competitions/{compId}/groups/{groupId}     Group (phase, judge format, locks, qualifiers, scorers)
  *   competitions/{compId}/entries/{entryId}    Entry (one per athlete in this competition)
  *   competitions/{compId}/scores/{scoreId}     ScoreDoc (one per athlete × stage × apparatus)
- *   competitions/{compId}/audit/{auditId}      AuditEntry (append-only, written by functions)
- *   competitions/{compId}/private/{docId}      admin-only: passcode hash, contact details
+ *   competitions/{compId}/audit/{auditId}      AuditEntry (create-only)
+ *   roles/{uid}                                Roles (admin-managed)
+ *   userByEmail/{email}                        { uid, name } so organisers can assign scorers by email
  *
- * Clients can only read. Every write goes through a Cloud Function.
+ * Runs on the free Spark plan: there are no server functions. firestore.rules decides every
+ * write: who may write, whether the group is open, and that each change carries a new audit
+ * entry written in the same batch. Scores store only the judges' marks; every reader computes
+ * the result with this module, so a stored total can never be faked.
  */
+import { calculateScore } from './score';
 import type { Apparatus, GroupConfig, JudgeFormat, ScoreInputs, ScoreResult, Stage } from './types';
 
 export type CompetitionType = 'federation' | 'invitational';
@@ -45,7 +50,8 @@ export interface Competition {
   /** Registration is locked once scoring starts; afterwards only additions are allowed. */
   registration: { open: boolean; additionsOnly: boolean };
   ownerUid: string;
-  createdAt: number;
+  createdAt: TimeLike;
+  auditId: string;
 }
 
 export type GroupPhase = 'comp1_scoring' | 'finals_scoring' | 'complete';
@@ -70,6 +76,7 @@ export interface Group {
   /** Rank overrides made by an admin after locking: entryId → rank. */
   rankOverrides?: Partial<Record<Stage, Record<string, number>>>;
   scorerUids: string[];
+  auditId?: string;
 }
 
 export interface Entry {
@@ -83,22 +90,41 @@ export interface Entry {
   /** Linked user account, if the athlete has one. */
   userUid?: string;
   bestChampionship?: boolean;
-  createdAt: number;
+  createdAt: TimeLike;
+  createdByUid: string;
   withdrawn?: boolean;
+  auditId: string;
 }
+
+/** A Firestore Timestamp or epoch millis (migrated data). */
+export type TimeLike = { toMillis(): number } | number;
+export const toMillis = (t: TimeLike | undefined | null): number => (t == null ? 0 : typeof t === 'number' ? t : t.toMillis());
 
 export interface ScoreDoc {
   entryId: string;
   groupId: string;
   stage: Stage;
   apparatus: Apparatus;
+  /** Judge format the marks were entered under. */
+  format: JudgeFormat;
   inputs: ScoreInputs;
-  result: ScoreResult;
-  /** Increments on every save; the client sends the version it edited to detect conflicts. */
+  /** Only on migrated scores that were stored as a bare number with no judge marks. */
+  legacyResult?: number;
+  /** Increments on every save. Rules require exactly +1, so a save based on stale data fails. */
   version: number;
-  updatedAt: number;
+  updatedAt: TimeLike;
   updatedByUid: string;
   updatedByName: string;
+  auditId: string;
+}
+
+/** The result of a stored score. Always recomputed from the marks. */
+export function scoreResult(s: Pick<ScoreDoc, 'inputs' | 'format' | 'legacyResult'>): ScoreResult {
+  const r = calculateScore(s.inputs ?? {}, s.format ?? 'standard');
+  if (!r.complete && typeof s.legacyResult === 'number') {
+    return { ...r, complete: true, averageScore: s.legacyResult };
+  }
+  return r;
 }
 
 export const scoreId = (entryId: string, stage: Stage, app: Apparatus) => `${entryId}_${stage}_${app}`;
@@ -114,16 +140,23 @@ export type AuditAction =
   | 'group.scorers'
   | 'entry.create'
   | 'entry.update'
-  | 'competition.update';
+  | 'competition.create'
+  | 'competition.update'
+  | 'role.update';
+
+export type AuditKind = 'competition' | 'groups' | 'entries' | 'scores';
 
 export interface AuditEntry {
   action: AuditAction;
-  at: number;
+  /** Which document this entry belongs to; that document's auditId must equal this entry's id. */
+  kind: AuditKind;
+  docId: string;
+  at: TimeLike;
   byUid: string;
   byName: string;
-  target: string;
   before?: unknown;
   after?: unknown;
 }
 
-export type Role = 'admin' | 'state_admin' | 'organizer' | 'scorer';
+export type Role = 'admin' | 'state_admin' | 'organizer';
+export type Roles = Partial<Record<Role, boolean>>;

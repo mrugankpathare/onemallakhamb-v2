@@ -13,3 +13,10 @@ where the old site was inconsistent or fragile, and what the new module does.
 | 4 | Scores compared as raw floats, so 8.300000001 beats 8.3. | Compared at 3 decimals, as displayed. | Fix |
 | 5 | Overall championship pools boys and girls of one age group into a single best-N, so a club's girls can be pushed out by its boys. | Each age group + gender counts separately (best child team, best N), then everything is added up per club: boys plus girls of all age groups. | Confirmed meaning with Mrugank 2026-12-13 |
 | 6 | Aadhaar numbers collected at registration. | Not collected. | Decided 2026-12-13 |
+
+## Free-plan design (2026-12-13)
+
+Mrugank chose to stay on the free Spark plan, so there are no Cloud Functions. Firestore rules
+enforce permissions, locks, format, qualification and audit. Two checks the rules cannot do
+are done in the app only: Hanging eligibility per age group, and max team size at registration.
+Organisers and admins are trusted for those, and every change they make is in the audit log.

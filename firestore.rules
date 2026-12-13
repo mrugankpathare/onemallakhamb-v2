@@ -1,25 +1,203 @@
 rules_version = '2';
+
+// OneMallakhamb runs on the free Spark plan, so these rules are the server: every write is
+// checked here. Every change to a competition, group, entry or score must carry a new
+// auditId, and the matching audit entry must be written in the same batch. Audit entries
+// can never be edited or deleted.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAdmin() { return request.auth != null && request.auth.token.admin == true; }
-    function compPublished(compId) {
-      return get(/databases/$(database)/documents/competitions/$(compId)).data.published == true;
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function db() { return /databases/$(database)/documents; }
+
+    function roles() {
+      return signedIn() && exists(/databases/$(database)/documents/roles/$(uid()))
+        ? get(/databases/$(database)/documents/roles/$(uid())).data : {};
     }
-    function isOwner(compId) {
-      return request.auth != null &&
-        get(/databases/$(database)/documents/competitions/$(compId)).data.ownerUid == request.auth.uid;
+    function isAdmin() { return roles().get('admin', false) == true; }
+    function canCreateCompetitions() {
+      let r = roles();
+      return r.get('admin', false) == true || r.get('state_admin', false) == true || r.get('organizer', false) == true;
     }
 
-    // Every write goes through Cloud Functions (Admin SDK bypasses these rules).
-    match /competitions/{compId} {
-      allow read: if resource.data.published == true || isAdmin() || isOwner(compId);
-      allow write: if false;
+    function compPath(c) { return /databases/$(database)/documents/competitions/$(c); }
+    function comp(c) { return get(compPath(c)).data; }
+    function isOwner(c) { return signedIn() && comp(c).ownerUid == uid(); }
+    function privileged(c) { return isAdmin() || isOwner(c); }
+    function canRead(c) { return comp(c).published == true || privileged(c); }
 
-      match /groups/{groupId} { allow read: if compPublished(compId) || isAdmin() || isOwner(compId); allow write: if false; }
-      match /entries/{entryId} { allow read: if compPublished(compId) || isAdmin() || isOwner(compId); allow write: if false; }
-      match /scores/{scoreId} { allow read: if compPublished(compId) || isAdmin() || isOwner(compId); allow write: if false; }
-      match /audit/{auditId} { allow read: if isAdmin() || isOwner(compId); allow write: if false; }
-      match /private/{docId=**} { allow read: if isAdmin(); allow write: if false; }
+    // The document being written carries a brand-new auditId whose audit entry is created in
+    // the same batch.
+    function audited(c) {
+      let a = request.resource.data.auditId;
+      return a is string
+        && (resource == null || resource.data.get('auditId', '') != a)
+        && !exists(/databases/$(database)/documents/competitions/$(c)/audit/$(a))
+        && existsAfter(/databases/$(database)/documents/competitions/$(c)/audit/$(a));
+    }
+
+    function unchanged(field) {
+      return request.resource.data.get(field, null) == resource.data.get(field, null);
+    }
+
+    // ---------- roles and user lookup ----------
+
+    match /roles/{userId} {
+      allow read: if signedIn() && (userId == uid() || isAdmin());
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['admin', 'state_admin', 'organizer', 'email', 'updatedBy'])
+        && request.resource.data.updatedBy == uid();
+    }
+
+    // Lets an organiser find a scorer's account by email (single lookups only, no listing).
+    match /userByEmail/{email} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == email
+        && request.resource.data.uid == uid()
+        && request.resource.data.keys().hasOnly(['uid', 'name']);
+    }
+
+    // ---------- competitions ----------
+
+    match /competitions/{c} {
+      allow read: if resource.data.published == true || (signedIn() && (isAdmin() || resource.data.ownerUid == uid()));
+
+      allow create: if canCreateCompetitions()
+        && request.resource.data.ownerUid == uid()
+        && request.resource.data.published == false
+        && request.resource.data.archived == false
+        && request.resource.data.createdAt == request.time
+        && audited(c);
+
+      allow update: if signedIn()
+        && (isAdmin() || resource.data.ownerUid == uid())
+        && unchanged('ownerUid') && unchanged('createdAt') && unchanged('type')
+        // Once scoring has started, only an admin can reopen registration for edits.
+        && (isAdmin() || !(resource.data.registration.additionsOnly == true && request.resource.data.registration.additionsOnly == false))
+        && audited(c);
+
+      allow delete: if false;
+
+      // ---------- groups ----------
+
+      function stageUnlocked(s) {
+        return resource.data.locked.get(s, false) == true && request.resource.data.locked.get(s, false) != true;
+      }
+
+      match /groups/{g} {
+        allow read: if canRead(c);
+
+        // Groups are created together with the competition, by its owner.
+        allow create: if signedIn()
+          && (isAdmin() || getAfter(compPath(c)).data.ownerUid == uid());
+
+        allow update: if privileged(c)
+          // Only an admin can reopen a locked stage or change a submitted judge format.
+          && (isAdmin() || !(stageUnlocked('comp1') || stageUnlocked('comp2') || stageUnlocked('comp3')))
+          && (isAdmin() || resource.data.formatSubmitted != true || unchanged('judgeFormat'))
+          && unchanged('label') && unchanged('agegroup') && unchanged('gender')
+          && audited(c);
+
+        allow delete: if false;
+      }
+
+      // ---------- entries (registrations) ----------
+
+      match /entries/{e} {
+        allow read: if canRead(c);
+
+        allow create: if signedIn()
+          && (comp(c).registration.open == true || privileged(c))
+          && request.resource.data.createdByUid == uid()
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.athleteName is string && request.resource.data.athleteName.size() > 0
+          && request.resource.data.team is string && request.resource.data.team.size() > 0
+          && exists(/databases/$(database)/documents/competitions/$(c)/groups/$(request.resource.data.groupId))
+          && audited(c);
+
+        // Edits keep the same id. Once scoring starts (additionsOnly), only the organiser or an
+        // admin can change an existing athlete.
+        allow update: if signedIn()
+          && unchanged('createdByUid') && unchanged('createdAt') && unchanged('team')
+          && (privileged(c) || (
+                resource.data.createdByUid == uid()
+                && comp(c).registration.open == true
+                && comp(c).registration.additionsOnly != true))
+          && exists(/databases/$(database)/documents/competitions/$(c)/groups/$(request.resource.data.groupId))
+          && audited(c);
+
+        allow delete: if false; // withdraw instead
+      }
+
+      // ---------- scores ----------
+
+      function mark(m, k, max) {
+        return !(k in m) || (m[k] is number && m[k] >= 0 && m[k] <= max);
+      }
+      function validInputs(m) {
+        return m is map
+          && m.keys().hasOnly(['j1', 'j2', 'j3', 'j4', 'superior', 'time', 'deductions'])
+          && mark(m, 'j1', 10) && mark(m, 'j2', 10) && mark(m, 'j3', 10) && mark(m, 'j4', 10)
+          && mark(m, 'superior', 10) && mark(m, 'deductions', 10) && mark(m, 'time', 600);
+      }
+      function qualifiersFor(grp, stage, app) {
+        return stage == 'comp2' ? grp.qualifiers.get('comp2_all_round', [])
+          : app == 'P' ? grp.qualifiers.get('comp3_pole', [])
+          : app == 'R' ? grp.qualifiers.get('comp3_rope', [])
+          : grp.qualifiers.get('comp3_hanging', []);
+      }
+      function canScore(d) {
+        let grp = get(/databases/$(database)/documents/competitions/$(c)/groups/$(d.groupId)).data;
+        let entry = get(/databases/$(database)/documents/competitions/$(c)/entries/$(d.entryId)).data;
+        return (privileged(c) || uid() in grp.scorerUids)
+          && grp.formatSubmitted == true
+          && d.format == grp.judgeFormat
+          && grp.locked.get(d.stage, false) != true
+          && entry.get('withdrawn', false) != true
+          && (grp.get('apparatus', null) == null || grp.apparatus == d.apparatus)
+          && (d.stage == 'comp1'
+                ? (grp.phase == 'comp1_scoring' && entry.groupId == d.groupId)
+                : (grp.phase == 'finals_scoring' && d.entryId in qualifiersFor(grp, d.stage, d.apparatus)));
+      }
+
+      match /scores/{s} {
+        allow read: if canRead(c);
+
+        allow create, update: if signedIn()
+          && request.resource.data.keys().hasOnly(['entryId', 'groupId', 'stage', 'apparatus', 'format', 'inputs', 'version', 'updatedAt', 'updatedByUid', 'updatedByName', 'auditId'])
+          && s == request.resource.data.entryId + '_' + request.resource.data.stage + '_' + request.resource.data.apparatus
+          && request.resource.data.stage in ['comp1', 'comp2', 'comp3']
+          && request.resource.data.apparatus in ['P', 'R', 'H']
+          && request.resource.data.version == (resource == null ? 1 : resource.data.version + 1)
+          && request.resource.data.updatedByUid == uid()
+          && request.resource.data.updatedAt == request.time
+          && validInputs(request.resource.data.inputs)
+          && canScore(request.resource.data)
+          && audited(c);
+
+        allow delete: if false;
+      }
+
+      // ---------- audit log ----------
+
+      function auditMatches(kind, docId, a) {
+        return (kind == 'competition' && getAfter(/databases/$(database)/documents/competitions/$(c)).data.auditId == a)
+          || (kind != 'competition' && getAfter(/databases/$(database)/documents/competitions/$(c)/$(kind)/$(docId)).data.auditId == a);
+      }
+
+      match /audit/{a} {
+        allow read: if signedIn() && privileged(c);
+        allow create: if signedIn()
+          && request.resource.data.byUid == uid()
+          && request.resource.data.at == request.time
+          && request.resource.data.kind in ['competition', 'groups', 'entries', 'scores']
+          && auditMatches(request.resource.data.kind, request.resource.data.docId, a);
+        allow update, delete: if false;
+      }
     }
 
     match /{document=**} { allow read, write: if false; }

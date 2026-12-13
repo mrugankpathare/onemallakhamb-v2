@@ -4,9 +4,8 @@
  * is online. A conflict (someone else changed the score) stops that item and asks the scorer.
  */
 import { useSyncExternalStore } from 'react';
-import { httpsCallable, type FunctionsError } from 'firebase/functions';
-import type { Apparatus, ScoreDoc, ScoreInputs, Stage } from '@onemallakhamb/scoring';
-import { functions } from './firebase';
+import type { Apparatus, Roles, ScoreDoc, ScoreInputs, Stage } from '@onemallakhamb/scoring';
+import { ActionError, saveScore } from './actions';
 
 export interface PendingScore {
   key: string; // compId/entryId/stage/app, so a newer save of the same score replaces an older one
@@ -25,10 +24,11 @@ export interface PendingScore {
 }
 
 const STORAGE_KEY = 'om.pendingScores.v1';
-const submitScore = httpsCallable<Omit<PendingScore, 'key' | 'athleteName' | 'queuedAt' | 'status' | 'message' | 'current'>, { version: number }>(
-  functions,
-  'submitScore',
-);
+let roles: Roles = {};
+/** The scoring console passes the signed-in person's roles for friendlier refusal messages. */
+export function setQueueRoles(r: Roles) {
+  roles = r;
+}
 
 let queue: PendingScore[] = load();
 const listeners = new Set<() => void>();
@@ -71,26 +71,29 @@ export async function flush() {
     for (const item of [...queue]) {
       if (item.status !== 'waiting') continue;
       try {
-        await submitScore({
-          compId: item.compId,
-          entryId: item.entryId,
-          stage: item.stage,
-          apparatus: item.apparatus,
-          inputs: item.inputs,
-          baseVersion: item.baseVersion,
-          force: item.force,
-        });
+        await saveScore(
+          {
+            compId: item.compId,
+            entryId: item.entryId,
+            stage: item.stage,
+            apparatus: item.apparatus,
+            inputs: item.inputs,
+            baseVersion: item.baseVersion,
+            force: item.force,
+          },
+          roles,
+        );
         save(queue.filter((q) => q.key !== item.key || q.queuedAt !== item.queuedAt));
       } catch (e) {
-        const err = e as FunctionsError & { details?: { conflict?: boolean; current?: ScoreDoc; message?: string } };
-        if (err.code === 'functions/unavailable' || err.code === 'functions/deadline-exceeded' || err.code === 'functions/internal') {
+        if (!(e instanceof ActionError) || /offline/.test(e.message)) {
           break; // network trouble: keep everything and retry later
         }
+        const err = e;
         const conflict = err.details?.conflict === true;
         save(
           queue.map((q) =>
             q.key === item.key
-              ? { ...q, status: conflict ? 'conflict' : 'error', message: conflict ? err.details?.message : err.message, current: err.details?.current }
+              ? { ...q, status: conflict ? 'conflict' : 'error', message: err.message, current: err.details?.current }
               : q,
           ),
         );

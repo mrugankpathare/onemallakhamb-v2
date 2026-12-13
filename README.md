@@ -1,39 +1,37 @@
 # OneMallakhamb v2
 
-Rebuild of OneMallakhamb on TypeScript, React, Vite and Firebase. Browsers only read data; every
-write goes through a Cloud Function that checks permissions, calculates the score with the shared
-rules module, and writes an audit entry in the same transaction.
+Rebuild of OneMallakhamb on TypeScript, React, Vite and Firebase, on the **free Spark plan**.
+
+There are no server functions. Instead, `firestore.rules` is the server: it checks every write
+(who may score which group, locks, judge format, qualifiers, registration windows), requires
+every change to carry a new audit entry written in the same batch, and makes audit entries
+impossible to edit or delete. Scores store only the judges' marks; every screen recalculates
+results with the shared rules module, so a stored total can never be faked.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `packages/scoring` | Competition rules as one tested module, plus the Firestore data model. Shared by web and functions. See `NOTES.md` for differences from the old site. |
-| `packages/functions` | Cloud Functions (region `asia-south1`). `submitScore` is the only way a score is written. |
-| `packages/web` | React app. Routes: `/`, `/c/:compId`, `/c/:compId/:groupId`, `/profile`, `/admin`. |
-| `packages/migrate` | Converts old competitions into the new layout. Dry run by default; checks every stored score against the new rules and reports differences. |
-| `firestore.rules` | Public read of published competitions; no client writes at all. |
+| `packages/scoring` | Competition rules as one tested module, the Firestore data model, and the score-permission check. See `NOTES.md` for differences from the old site. |
+| `packages/web` | React app. `src/lib/actions.ts` holds every write. Routes: `/`, `/new`, `/c/:id`, `/c/:id/register`, `/c/:id/:group`, `/c/:id/:group/score`, `/admin`. |
+| `packages/migrate` | Converts old competitions into the new layout. Dry run by default; reports any old total that differs from what the rules give. |
+| `firestore.rules` | All access control. |
+| `scripts/smoke.mts` | 36 end-to-end checks of the real app code against the emulators with the rules enforced. |
 
-## Deploying to the test project
+## Roles
 
-```sh
-npx firebase-tools login
-npm run deploy:test
-GOOGLE_APPLICATION_CREDENTIALS=sa.json npx tsx packages/functions/src/grantAdmin.ts you@example.com   # first admin
-```
+Roles live in `roles/{uid}` (`admin`, `state_admin`, `organizer`). Admins manage them on `/admin`.
+The very first admin is added by hand in the Firebase console: Firestore → collection `roles` →
+document id = your user UID (Authentication tab, after signing in once) → field `admin` (boolean) = true.
 
-App Check is off until it is set up in the console; then deploy with `ENFORCE_APP_CHECK=true`.
-
-## Running locally
+## Commands
 
 ```sh
 npm install
-npm test
-npm run typecheck
-cp packages/web/.env.example packages/web/.env.local   # fill in the TEST project's web config
-npx firebase-tools emulators:start                     # in one terminal
-npm run dev --workspace @onemallakhamb/web             # in another
-npm run smoke                                          # 33 end-to-end checks against the emulators
+npm test && npm run typecheck
+npm run emulators          # terminal 1
+npm run smoke              # terminal 2: end-to-end checks
+npm run deploy:test        # rules + website to the onemallakhambv2 test project
 ```
 
 Never point a dev build at the live `mallakkhamb` project.

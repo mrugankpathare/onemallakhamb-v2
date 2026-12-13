@@ -1,11 +1,13 @@
-import type { Group, Stage } from '@onemallakhamb/scoring';
+import type { Group, Roles } from './model';
+import type { Stage } from './types';
 
-export type Claims = { admin?: boolean; state_admin?: boolean } & Record<string, unknown>;
-
-/** Why a score save is refused, or null if it's allowed. Pure so it can be unit-tested. */
+/**
+ * Why a score save would be refused, or null if it's allowed. The browser uses this to give a
+ * plain-language reason before trying; firestore.rules enforces the same checks on the server.
+ */
 export function scoreSaveRefusal(opts: {
   uid: string;
-  claims: Claims;
+  claims: Roles;
   ownerUid: string;
   group: Group;
   stage: Stage;

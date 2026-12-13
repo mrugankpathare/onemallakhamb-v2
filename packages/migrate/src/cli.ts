@@ -8,7 +8,6 @@
  * migration-report.json with counts and warnings. The old data is never modified.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { randomBytes, scryptSync } from 'node:crypto';
 import { cert, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -27,11 +26,6 @@ function appFrom(envVar: string, name: string): App {
   const sa = JSON.parse(readFileSync(path, 'utf8'));
   return initializeApp({ credential: cert(sa), storageBucket: `${sa.project_id}.appspot.com` }, name);
 }
-
-const hashPasscode = (p: string) => {
-  const salt = randomBytes(16).toString('hex');
-  return `scrypt$${salt}$${scryptSync(p, salt, 32).toString('hex')}`;
-};
 
 async function main() {
   const source = getFirestore(appFrom('SOURCE_CREDENTIALS', 'source'));
@@ -72,6 +66,7 @@ async function main() {
     for (const [gid, emails] of Object.entries(m.private.scorerEmailsByGroup)) {
       for (const email of emails) {
         try {
+          // Same Firebase project at launch, so accounts carry over.
           m.groups[gid]!.scorerUids.push((await auth.getUserByEmail(email)).uid);
         } catch {
           m.warnings.push(`Scorer ${email} has no account in the target project.`);
@@ -84,17 +79,14 @@ async function main() {
     for (const [id, g] of Object.entries(m.groups)) writer.set(compRef.collection('groups').doc(id), g);
     for (const [id, e] of Object.entries(m.entries)) writer.set(compRef.collection('entries').doc(id), e);
     for (const [id, s] of Object.entries(m.scores)) writer.set(compRef.collection('scores').doc(id), s);
-    writer.set(compRef.collection('private').doc('config'), {
-      ...(m.private.passcode ? { passcodeHash: hashPasscode(m.private.passcode) } : {}),
-      scorerEmailsByGroup: m.private.scorerEmailsByGroup,
-    });
-    for (const [id, c] of Object.entries(m.private.contacts)) writer.set(compRef.collection('private').doc('contacts').collection('entries').doc(id), c);
-    writer.create(compRef.collection('audit').doc(), {
-      action: 'competition.update',
+    // Passcodes are replaced by roles and scorer assignment; athlete emails stay in the old project.
+    writer.set(compRef.collection('audit').doc('migration'), {
+      action: 'competition.create',
+      kind: 'competition',
+      docId: d.id,
       at: Date.now(),
       byUid: 'migration',
       byName: 'Migration',
-      target: compRef.path,
       after: { migratedFrom: `${LEGACY_PATH}/${d.id}` },
     });
     await writer.close();

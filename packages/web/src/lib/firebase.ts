@@ -1,9 +1,9 @@
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
-import { connectFirestoreEmulator, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
-import { connectFunctionsEmulator, getFunctions } from 'firebase/functions';
+import { connectFirestoreEmulator, initializeFirestore, memoryLocalCache, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 
-const env = import.meta.env;
+// import.meta.env in the browser build; scripts/smoke.mts sets globalThis.__OM_ENV__ under Node.
+const env: Record<string, string | undefined> = import.meta.env ?? (globalThis as { __OM_ENV__?: Record<string, string> }).__OM_ENV__ ?? {};
 
 export const app = initializeApp({
   apiKey: env.VITE_FIREBASE_API_KEY || 'demo-key',
@@ -15,12 +15,11 @@ export const app = initializeApp({
 
 export const auth = getAuth(app);
 /** Cached on the device so leaderboards and the scoring console keep working offline. */
-export const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
-/** Server functions run in India so venue latency stays low. */
-export const functions = getFunctions(app, 'asia-south1');
+export const db = initializeFirestore(app, {
+  localCache: typeof indexedDB === 'undefined' ? memoryLocalCache() : persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+});
 
 if (env.VITE_USE_EMULATORS === 'true') {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
-  connectFunctionsEmulator(functions, '127.0.0.1', 5001);
 }

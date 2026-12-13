@@ -7,13 +7,15 @@
   "scripts": {
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "build:test": "npm run build --workspace @onemallakhamb/functions && npm run build:test --workspace @onemallakhamb/web",
-    "deploy:test": "npm run build:test && npx firebase-tools deploy --project test --only firestore,functions,hosting",
-    "emulators": "npm run build --workspace @onemallakhamb/functions && npx firebase-tools emulators:start --project demo-onemallakhamb",
-    "smoke": "node scripts/smoke.mjs"
+    "build:test": "npm run build:test --workspace @onemallakhamb/web",
+    "deploy:test": "npm run build:test && npx firebase-tools deploy --project test --only firestore,hosting",
+    "emulators": "npx firebase-tools emulators:start --project demo-onemallakhamb --only auth,firestore",
+    "smoke": "tsx scripts/smoke.mts"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
-    "firebase-tools": "^14.0.0"
+    "firebase-tools": "^14.0.0",
+    "tsx": "^4.19.0",
+    "firebase-admin": "^14.6.0"
   }
 }

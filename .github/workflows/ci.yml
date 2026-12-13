@@ -16,4 +16,3 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build --workspace @onemallakhamb/web
-      - run: npm run build --workspace @onemallakhamb/functions

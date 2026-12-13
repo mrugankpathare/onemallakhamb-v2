@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Group } from '@onemallakhamb/scoring';
+import type { Group } from '../src';
 import { scoreSaveRefusal } from '../src/guards';
 
 const group = (over: Partial<Group> = {}): Group => ({

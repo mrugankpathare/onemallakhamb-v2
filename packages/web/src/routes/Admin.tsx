@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Role } from '@onemallakhamb/scoring';
-import { call } from '../lib/call';
+import { setRole as saveRole } from '../lib/actions';
 import { useAuth } from '../lib/auth';
 
 const ROLES: { role: Role; label: string }[] = [
@@ -19,8 +19,8 @@ export function Admin() {
   const submit = async (enabled: boolean) => {
     setMsg('');
     try {
-      await call('setRole', { email, role, enabled });
-      setMsg(`${enabled ? 'Gave' : 'Removed'} ${role} ${enabled ? 'to' : 'from'} ${email}. They need to sign out and back in.`);
+      await saveRole(email, role, enabled);
+      setMsg(`${enabled ? 'Gave' : 'Removed'} ${role} ${enabled ? 'to' : 'from'} ${email}. They may need to reload the page.`);
     } catch (e) {
       setMsg((e as Error).message);
     }

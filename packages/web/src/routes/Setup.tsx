@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { GroupConfig } from '@onemallakhamb/scoring';
-import { call } from '../lib/call';
+import { createCompetition } from '../lib/actions';
 import { useAuth } from '../lib/auth';
 
 const emptyGroup = (): GroupConfig => ({ prefix: 'U', limit: 14, gender: 'Boys', custom: '', p: true, r: true, h: false, comp2_qualifiers: 18, comp3_qualifiers: 8 });
@@ -41,7 +41,7 @@ export function Setup() {
         setBusy(true);
         setError('');
         try {
-          const { compId } = await call<unknown, { compId: string }>('createCompetition', {
+          const compId = await createCompetition({
             name: f.name,
             organizer: f.organizer,
             venue: f.venue,

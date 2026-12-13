@@ -158,6 +158,7 @@ export function migrateCompetition(legacyId: string, c: LegacyCompetition): Migr
     registration: { open: false, additionsOnly: true },
     ownerUid: c.ownerId ?? '',
     createdAt: millis(c.createdAt),
+    auditId: 'migration',
   };
   if (!c.ownerId) warnings.push('No ownerId on competition.');
 
@@ -198,6 +199,7 @@ export function migrateCompetition(legacyId: string, c: LegacyCompetition): Migr
             }
           : {}),
         scorerUids: [],
+        auditId: 'migration',
       };
     });
 
@@ -218,7 +220,7 @@ export function migrateCompetition(legacyId: string, c: LegacyCompetition): Migr
   const entries: Record<string, Entry> = {};
   const scores: Record<string, ScoreDoc> = {};
   const contacts: Record<string, { email: string }> = {};
-  const createdAt = competition.createdAt;
+  const createdAt = millis(c.createdAt);
 
   for (const a of c.allAthletes ?? []) {
     const entryId = entryIdFromLegacy(a.id);
@@ -244,6 +246,7 @@ export function migrateCompetition(legacyId: string, c: LegacyCompetition): Migr
         declared: {},
         qualifiers: {},
         scorerUids: [],
+        auditId: 'migration',
       };
     }
     const app = toApparatus(a.apparatus);
@@ -256,6 +259,8 @@ export function migrateCompetition(legacyId: string, c: LegacyCompetition): Migr
       ...(app ? { apparatus: app } : {}),
       ...(a['best-championship'] != null ? { bestChampionship: a['best-championship'].toLowerCase() === 'yes' } : {}),
       createdAt,
+      createdByUid: competition.ownerUid || 'migration',
+      auditId: 'migration',
     };
     if (a.email) contacts[entryId] = { email: a.email.toLowerCase() };
 
@@ -299,46 +304,30 @@ function toScoreDoc(
   warnings: string[],
   name: string,
 ): ScoreDoc | null {
-  const base = { entryId, groupId, stage, apparatus: app, version: 1, updatedByUid: 'migration', updatedByName: 'Migration' };
+  const base = { entryId, groupId, stage, apparatus: app, format: fmt, version: 1, updatedByUid: 'migration', updatedByName: 'Migration', auditId: 'migration' };
   if (typeof raw === 'number') {
-    // Very old data stored just the final number.
-    return {
-      ...base,
-      inputs: {},
-      result: { complete: true, jScores: [], superior: 0, time: 0, deductions: 0, timeDeduction: 0, averageScore: raw, tieBreakerScore: 0 },
-      updatedAt: fallbackTime,
-    };
+    // Very old data stored just the final number, with no judge marks.
+    return { ...base, inputs: {}, legacyResult: raw, updatedAt: fallbackTime };
   }
   const js = raw.jScores ?? [];
   if (!js.length && !raw.averageScore) return null; // empty placeholder object
-  const inputs: ScoreInputs = {
-    j1: js[0],
-    j2: js[1],
-    j3: js[2],
-    j4: js[3],
-    superior: fmt === '3_judge' ? undefined : raw.superior,
-    time: raw.time,
-    deductions: raw.deductions ?? 0,
-  };
-  // Keep the stored result exactly as it was (it is what was published), but check it.
-  const stored: ScoreResult = {
-    complete: js.length > 0,
-    jScores: js,
-    superior: raw.superior ?? 0,
-    time: raw.time ?? 0,
-    deductions: raw.deductions ?? 0,
-    timeDeduction: raw.timeDeduction ?? 0,
-    averageScore: raw.averageScore ?? 0,
-    ...(raw.baseScore != null ? { baseScore: raw.baseScore } : {}),
-    tieBreakerScore: Number.isFinite(raw.tieBreakerScore) ? raw.tieBreakerScore! : 0,
-  };
-  if (js.length) {
-    const recomputed = calculateScore(inputs, fmt);
-    if (Math.abs(recomputed.averageScore - stored.averageScore) > 0.0005) {
-      warnings.push(
-        `${name} ${stage} ${APPARATUS_NAME[app]}: stored ${stored.averageScore.toFixed(3)} but rules give ${recomputed.averageScore.toFixed(3)} (kept stored).`,
-      );
-    }
+  if (!js.length) return { ...base, inputs: {}, legacyResult: raw.averageScore ?? 0, updatedAt: raw.timestamp ?? fallbackTime };
+  const inputs: ScoreInputs = Object.fromEntries(
+    Object.entries({
+      j1: js[0],
+      j2: js[1],
+      j3: js[2],
+      j4: js[3],
+      superior: fmt === '3_judge' ? undefined : raw.superior,
+      time: raw.time,
+      deductions: raw.deductions ?? 0,
+    }).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)),
+  );
+  // The new app always recalculates from the marks, so flag any published total that differs.
+  const recomputed = calculateScore(inputs, fmt);
+  const stored = raw.averageScore ?? 0;
+  if (Math.abs(recomputed.averageScore - stored) > 0.0005) {
+    warnings.push(`${name} ${stage} ${APPARATUS_NAME[app]}: old site showed ${stored.toFixed(3)}, new app will show ${recomputed.averageScore.toFixed(3)}.`);
   }
-  return { ...base, inputs, result: stored, updatedAt: raw.timestamp ?? fallbackTime };
+  return { ...base, inputs, updatedAt: raw.timestamp ?? fallbackTime };
 }
