@@ -9,7 +9,6 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
     function uid() { return request.auth.uid; }
-    function db() { return /databases/$(database)/documents; }
 
     function roles() {
       return signedIn() && exists(/databases/$(database)/documents/roles/$(uid()))
