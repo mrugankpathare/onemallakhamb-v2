@@ -39,6 +39,7 @@ async function main() {
 
   const snap = only ? [await source.collection(LEGACY_PATH).doc(only).get()] : (await source.collection(LEGACY_PATH).get()).docs;
   const report: Record<string, unknown> = {};
+  let dbConfigured = false;
 
   for (const d of snap) {
     if (!d.exists || d.id === 'global_settings') continue;
@@ -54,6 +55,10 @@ async function main() {
     if (!targetApp) continue;
 
     const db = getFirestore(targetApp);
+    if (!dbConfigured) {
+      db.settings({ ignoreUndefinedProperties: true });
+      dbConfigured = true;
+    }
     const auth = getAuth(targetApp);
     const compRef = db.collection('competitions').doc(d.id);
 

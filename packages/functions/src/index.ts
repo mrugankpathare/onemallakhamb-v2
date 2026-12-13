@@ -1,6 +1,5 @@
-import { initializeApp } from 'firebase-admin/app';
+import './options';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
-import { setGlobalOptions } from 'firebase-functions/v2';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import {
   type Apparatus,
@@ -18,8 +17,6 @@ import {
 } from '@onemallakhamb/scoring';
 import { type Claims, scoreSaveRefusal } from './guards';
 
-initializeApp();
-setGlobalOptions({ region: 'asia-south1', enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== 'true' });
 const db = getFirestore();
 
 const STAGES: Stage[] = ['comp1', 'comp2', 'comp3'];

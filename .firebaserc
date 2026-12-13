@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "onemallakhambv2",
+    "test": "onemallakhambv2"
+  }
+}
