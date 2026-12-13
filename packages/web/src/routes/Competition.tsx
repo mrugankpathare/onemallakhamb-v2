@@ -19,6 +19,7 @@ export function Competition() {
     <section>
       <h1>{comp.data.name}</h1>
       <p style={{ color: '#666' }}>{comp.data.organizer}</p>
+      {comp.data.registration.open && <p><Link to={`/c/${compId}/register`}>Register a team</Link></p>}
       <h2>Groups</h2>
       <ul>
         {groups.data.map((g) => (

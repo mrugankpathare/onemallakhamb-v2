@@ -10,6 +10,7 @@ export function Layout() {
           OneMallakhamb
         </Link>
         <nav style={{ display: 'flex', gap: 12 }}>
+          <Link to="/new">New competition</Link>
           <Link to="/profile">Profile</Link>
           <Link to="/admin">Admin</Link>
           {user ? <button onClick={signOut}>Sign out</button> : <button onClick={signIn}>Sign in</button>}

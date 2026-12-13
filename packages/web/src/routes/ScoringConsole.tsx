@@ -19,6 +19,7 @@ import { db } from '../lib/firebase';
 import { useAuth } from '../lib/auth';
 import { useLiveDoc, useLiveQuery } from '../lib/useLive';
 import { discard, enqueueScore, overwrite, usePendingScores } from '../lib/scoreQueue';
+import { call } from '../lib/call';
 
 const FIELDS: { key: keyof ScoreInputs; label: string; fourOnly?: boolean }[] = [
   { key: 'j1', label: 'J1' },
@@ -38,7 +39,7 @@ interface Editing {
 
 export function ScoringConsole() {
   const { compId = '', groupId = '' } = useParams();
-  const { user, loading: authLoading, signIn } = useAuth();
+  const { user, claims, loading: authLoading, signIn } = useAuth();
   const compRef = useMemo(() => doc(db, 'competitions', compId), [compId]);
   const groupRef = useMemo(() => doc(db, 'competitions', compId, 'groups', groupId), [compId, groupId]);
   const entriesQ = useMemo(() => query(collection(db, 'competitions', compId, 'entries'), where('groupId', '==', groupId)), [compId, groupId]);
@@ -75,6 +76,7 @@ export function ScoringConsole() {
       <h1>
         Scoring: {g.label} <small>({stage})</small>
       </h1>
+      {(claims.admin === true || comp.data.ownerUid === user.uid) && <OrganiserPanel compId={compId} groupId={groupId} group={g} stage={stage} isAdmin={claims.admin === true} />}
       {!g.formatSubmitted && <p role="alert">The judge format hasn't been submitted for this group yet. Scores will be refused.</p>}
       {g.locked[stage] && <p role="alert">This stage is locked.</p>}
       <p aria-live="polite" style={{ fontWeight: 600 }}>
@@ -213,6 +215,43 @@ function ScoreForm(props: {
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function OrganiserPanel({ compId, groupId, group, stage, isAdmin }: { compId: string; groupId: string; group: Group; stage: Stage; isAdmin: boolean }) {
+  const [fmt, setFmt] = useState(group.judgeFormat);
+  const [msg, setMsg] = useState('');
+  const run = async (name: string, data: Record<string, unknown>, confirmText?: string) => {
+    if (confirmText && !window.confirm(confirmText)) return;
+    setMsg('');
+    try {
+      await call(name, { compId, groupId, ...data });
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+  return (
+    <div style={{ border: '1px solid #ccc', borderRadius: 8, padding: 10, marginBottom: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+      <strong>Organiser</strong>
+      {!group.formatSubmitted ? (
+        <>
+          <select value={fmt} onChange={(e) => setFmt(e.target.value as Group['judgeFormat'])}>
+            <option value="standard">4 judges + superior</option>
+            <option value="3_judge">3 judges</option>
+          </select>
+          <button onClick={() => run('submitJudgeFormat', { format: fmt })}>Submit format</button>
+        </>
+      ) : (
+        <span>Format: {group.judgeFormat === '3_judge' ? '3 judges' : '4 judges + superior'}</span>
+      )}
+      {!group.locked[stage] ? (
+        <button onClick={() => run('lockStage', { stage }, stage === 'comp1' ? 'Lock qualification? This picks the qualifiers.' : `Lock ${stage}?`)}>Lock {stage}</button>
+      ) : (
+        isAdmin && <button onClick={() => run('unlockStage', { stage }, `Unlock ${stage}? This is recorded in the audit log.`)}>Unlock {stage}</button>
+      )}
+      {group.phase === 'finals_scoring' && !group.declared.comp2 && <button onClick={() => run('declareStage', { stage: 'comp2' })}>Show final results</button>}
+      {msg && <span role="alert" style={{ color: '#a00' }}>{msg}</span>}
     </div>
   );
 }

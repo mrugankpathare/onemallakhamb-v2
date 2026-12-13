@@ -125,9 +125,12 @@ export const submitScore = onCall<SubmitScoreRequest>(async (req) => {
       after: { inputs, result },
     };
     tx.set(scoreRef, next);
+    // Once scoring starts, registration can only add athletes, never change or remove them.
+    if (!comp.registration?.additionsOnly) tx.update(compRef, { 'registration.additionsOnly': true });
     tx.create(compRef.collection('audit').doc(), { ...audit, serverTime: FieldValue.serverTimestamp() });
     return { version: next.version, result };
   });
 });
 
 export { declareStage, lockStage, setRankOverrides, setScorers, submitJudgeFormat, unlockStage } from './groupAdmin';
+export { createCompetition, registerTeam, setRole, updateCompetition } from './competitionAdmin';

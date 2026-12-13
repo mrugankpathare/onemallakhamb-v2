@@ -8,6 +8,9 @@ import { GroupLeaderboard } from './routes/GroupLeaderboard';
 import { Placeholder } from './routes/Placeholder';
 import { ScoringConsole } from './routes/ScoringConsole';
 import { AuthProvider } from './lib/auth';
+import { Setup } from './routes/Setup';
+import { Register } from './routes/Register';
+import { Admin } from './routes/Admin';
 
 const router = createBrowserRouter([
   {
@@ -16,9 +19,11 @@ const router = createBrowserRouter([
       { path: '/', element: <Lobby /> },
       { path: '/c/:compId', element: <Competition /> },
       { path: '/c/:compId/:groupId', element: <GroupLeaderboard /> },
+      { path: '/new', element: <Setup /> },
+      { path: '/c/:compId/register', element: <Register /> },
       { path: '/c/:compId/:groupId/score', element: <ScoringConsole /> },
       { path: '/profile', element: <Placeholder title="Profile" /> },
-      { path: '/admin', element: <Placeholder title="Admin" /> },
+      { path: '/admin', element: <Admin /> },
       { path: '*', element: <Placeholder title="Page not found" /> },
     ],
   },
