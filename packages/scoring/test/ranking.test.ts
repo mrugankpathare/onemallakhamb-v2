@@ -140,6 +140,16 @@ describe('overall championship', () => {
     expect(splitTeamName('Pune Club B')).toEqual({ club: 'Pune Club', child: 'B' });
     expect(splitTeamName('Pune Club')).toEqual({ club: 'Pune Club', child: 'A' });
   });
+  it('counts boys and girls of the same age group separately, then adds them', () => {
+    // best-N = 2. Old site pooled genders: only the two boys (20+20) would count = 40.
+    const list = [
+      ath('b1', 'Pune', 10, 10),
+      ath('b2', 'Pune', 10, 10),
+      ath('g1', 'Pune', 9, 9, 0, { gender: 'Girls' }),
+      ath('g2', 'Pune', 9, 9, 0, { gender: 'F' }),
+    ];
+    expect(overallChampionship(list, (a) => stageTotal(a, 'comp1', groups), 2)).toEqual([{ club: 'Pune', total: 76, rank: 1 }]);
+  });
   it('takes the best child team per age group, summed across age groups', () => {
     const list = [
       ath('1', 'Pune A', 9, 9), // U-14, child A: 18

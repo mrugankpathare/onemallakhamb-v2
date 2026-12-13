@@ -11,4 +11,5 @@ where the old site was inconsistent or fragile, and what the new module does.
 | 2 | Live leaderboard sorts equal totals with no tie-breaker (order is arbitrary). Only qualifiers use the tie-breaker. | Leaderboard uses the same tie-breaker as qualifiers. Equal score **and** tie-breaker share a rank (1, 2, 2, 4). | **Needs confirmation** |
 | 3 | 4-judge score with a blank superior mark gives a NaN tie-breaker, which breaks sorting. | Blank superior counts as 0; the scoring console will require it. | Fix |
 | 4 | Scores compared as raw floats, so 8.300000001 beats 8.3. | Compared at 3 decimals, as displayed. | Fix |
-| 5 | Overall championship groups by age group only, so boys and girls of the same age group are pooled into one child team. | Same as old for now. | **Needs confirmation** |
+| 5 | Overall championship pools boys and girls of one age group into a single best-N, so a club's girls can be pushed out by its boys. | Each age group + gender counts separately (best child team, best N), then everything is added up per club: boys plus girls of all age groups. | Confirmed meaning with Mrugank 2026-12-13 |
+| 6 | Aadhaar numbers collected at registration. | Not collected. | Decided 2026-12-13 |

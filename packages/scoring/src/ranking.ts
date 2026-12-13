@@ -130,11 +130,14 @@ export interface ClubStanding {
 }
 
 /**
- * Overall championship: for each club and each age group, take the best child team's
- * best-N total, then add those up across age groups.
+ * Overall championship: every club's boys and girls across all age groups, combined.
  *
- * Note: like the current site, this groups by age group only (boys and girls of the same
- * age group are pooled into one child team). See NOTES.md.
+ * For each club, and for each age group + gender (the same groups the team championship
+ * uses), take the club's best child team ('Pune A' vs 'Pune B') by its best-N total.
+ * The club's overall score is the sum of those across all groups.
+ *
+ * This differs from the old site, which pooled boys and girls of one age group into a single
+ * best-N, so with N = 5 a club's girls could be pushed out by its boys. See NOTES.md.
  */
 export function overallChampionship<T extends EntryLike>(list: readonly T[], score: Num<T>, bestN = 5): ClubStanding[] {
   const clubs = new Map<string, Map<string, Map<string, number[]>>>();
@@ -142,18 +145,19 @@ export function overallChampionship<T extends EntryLike>(list: readonly T[], sco
     const s = score(e);
     if (s <= 0) continue;
     const { club, child } = splitTeamName(e.team);
-    const ages = clubs.get(club) ?? new Map();
-    const children = ages.get(e.agegroup) ?? new Map();
+    const groupKey = `${e.agegroup}|${normalizeGender(e.gender)}`;
+    const groups = clubs.get(club) ?? new Map();
+    const children = groups.get(groupKey) ?? new Map();
     const arr = children.get(child) ?? [];
     arr.push(s);
     children.set(child, arr);
-    ages.set(e.agegroup, children);
-    clubs.set(club, ages);
+    groups.set(groupKey, children);
+    clubs.set(club, groups);
   }
   const rows: { club: string; total: number }[] = [];
-  for (const [club, ages] of clubs) {
+  for (const [club, groups] of clubs) {
     let total = 0;
-    for (const children of ages.values()) {
+    for (const children of groups.values()) {
       let best = 0;
       for (const scores of children.values()) {
         const t = [...scores]
@@ -167,6 +171,14 @@ export function overallChampionship<T extends EntryLike>(list: readonly T[], sco
     if (total > 0) rows.push({ club, total });
   }
   return rankEntries(rows, (r) => r.total).map((r) => ({ ...r.entry, rank: r.rank }));
+}
+
+/** 'Boys', 'boy', 'M', 'Male' → 'boys'; 'Girls', 'F', 'Female' → 'girls'; anything else lower-cased. */
+export function normalizeGender(g: string): string {
+  const x = (g || '').trim().toLowerCase();
+  if (x.startsWith('m') || x.startsWith('b')) return 'boys';
+  if (x.startsWith('f') || x.startsWith('g')) return 'girls';
+  return x;
 }
 
 export type Medal = 'gold' | 'silver' | 'bronze' | null;
