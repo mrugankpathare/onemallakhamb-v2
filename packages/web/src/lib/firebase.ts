@@ -23,3 +23,8 @@ if (env.VITE_USE_EMULATORS === 'true') {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
 }
+
+// Dev-only hook so screenshot scripts can sign in against the auth emulator.
+if (import.meta.env?.DEV && env.VITE_USE_EMULATORS === 'true') {
+  (window as unknown as { __omAuth?: unknown }).__omAuth = auth;
+}

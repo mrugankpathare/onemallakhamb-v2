@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { collection, doc, query, where } from 'firebase/firestore';
 import {
   APPARATUS,
@@ -20,22 +20,40 @@ import { db } from '../lib/firebase';
 import { useAuth } from '../lib/auth';
 import { useLiveDoc, useLiveQuery } from '../lib/useLive';
 import { discard, enqueueScore, overwrite, setQueueRoles, usePendingScores } from '../lib/scoreQueue';
-import { declareStage, lockStage, submitJudgeFormat, unlockStage } from '../lib/actions';
+import { declareStage, lockStage, setScorers, submitJudgeFormat, unlockStage } from '../lib/actions';
+import { GroupStatus } from '../lib/groupStatus';
 
-const FIELDS: { key: keyof ScoreInputs; label: string; fourOnly?: boolean }[] = [
-  { key: 'j1', label: 'J1' },
-  { key: 'j2', label: 'J2' },
-  { key: 'j3', label: 'J3' },
-  { key: 'j4', label: 'J4', fourOnly: true },
-  { key: 'superior', label: 'Superior', fourOnly: true },
-  { key: 'time', label: 'Time (s)' },
-  { key: 'deductions', label: 'Deductions' },
+const STAGE_NAME: Record<Stage, string> = { comp1: 'Qualification', comp2: 'All-round final', comp3: 'Apparatus finals' };
+
+const FIELDS: { key: keyof ScoreInputs; label: string; fourOnly?: boolean; optional?: boolean; max: number }[] = [
+  { key: 'j1', label: 'Judge 1', max: 10 },
+  { key: 'j2', label: 'Judge 2', max: 10 },
+  { key: 'j3', label: 'Judge 3', max: 10 },
+  { key: 'j4', label: 'Judge 4', fourOnly: true, max: 10 },
+  { key: 'superior', label: 'Superior judge', fourOnly: true, max: 10 },
+  { key: 'time', label: 'Time (seconds)', optional: true, max: 600 },
+  { key: 'deductions', label: 'Other deductions', optional: true, max: 10 },
 ];
 
 interface Editing {
   entry: Entry & { id: string };
   apparatus: Apparatus;
   existing?: ScoreDoc;
+}
+
+function useOnline() {
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, []);
+  return online;
 }
 
 export function ScoringConsole() {
@@ -51,14 +69,24 @@ export function ScoringConsole() {
   const scores = useLiveQuery<ScoreDoc>(scoresQ);
   const pending = usePendingScores().filter((p) => p.compId === compId);
   const [editing, setEditing] = useState<Editing | null>(null);
+  const online = useOnline();
   setQueueRoles(claims);
 
-  if (authLoading) return <p>Loading…</p>;
-  if (!user) return <button onClick={signIn}>Sign in to score</button>;
-  if (comp.loading || group.loading) return <p>Loading…</p>;
-  if (!comp.data || !group.data) return <p>Group not found.</p>;
+  if (authLoading) return <p className="lede">Loading…</p>;
+  if (!user)
+    return (
+      <div className="empty">
+        <p style={{ marginBottom: 12 }}>Sign in to score this group.</p>
+        <button className="btn" onClick={signIn}>
+          Sign in with Google
+        </button>
+      </div>
+    );
+  if (comp.loading || group.loading) return <p className="lede">Loading…</p>;
+  if (!comp.data || !group.data) return <p className="empty">This group doesn't exist.</p>;
 
   const g = group.data;
+  const isOrganiser = claims.admin === true || comp.data.ownerUid === user.uid;
   const stage: Stage = g.phase === 'comp1_scoring' ? 'comp1' : g.declared.comp3 && !g.declared.comp2 ? 'comp3' : 'comp2';
   const scoreById = new Map(scores.data.map((s) => [s.id, s]));
   const pendingByKey = new Map(pending.map((p) => [`${p.entryId}/${p.stage}/${p.apparatus}`, p]));
@@ -71,77 +99,110 @@ export function ScoringConsole() {
     const list = { P: g.qualifiers.comp3_pole, R: g.qualifiers.comp3_rope, H: g.qualifiers.comp3_hanging }[app];
     return (list ?? []).includes(e.id);
   };
-  const apps = APPARATUS.filter((a) => !g.apparatus || g.apparatus === a);
+  const sample = entries.data[0] ?? { agegroup: g.agegroup, gender: g.gender };
+  const apps = g.apparatus ? [g.apparatus] : APPARATUS.filter((a) => a !== 'H' || isHangingEligible(sample, comp.data!.groupConfigs));
+  const rows = entries.data
+    .filter((e) => !e.withdrawn && apps.some((a) => qualified(e, a)))
+    .sort((a, b) => a.team.localeCompare(b.team) || a.athleteName.localeCompare(b.athleteName));
 
   return (
-    <section>
-      <h1>
-        Scoring: {g.label} <small>({stage})</small>
-      </h1>
-      {(claims.admin === true || comp.data.ownerUid === user.uid) && <OrganiserPanel compId={compId} groupId={groupId} group={g} stage={stage} isAdmin={claims.admin === true} />}
-      {!g.formatSubmitted && <p role="alert">The judge format hasn't been submitted for this group yet. Scores will be refused.</p>}
-      {g.locked[stage] && <p role="alert">This stage is locked.</p>}
-      <p aria-live="polite" style={{ fontWeight: 600 }}>
-        {navigator.onLine ? '' : 'Offline. '}
-        {waiting > 0 ? `${waiting} score${waiting === 1 ? '' : 's'} waiting to sync` : 'All scores synced'}
+    <>
+      <p style={{ marginBottom: 8 }}>
+        <Link to={`/c/${compId}`}>{comp.data.name}</Link>
       </p>
-
-      {problems.map((p) => (
-        <div key={p.key} role="alert" style={{ border: '2px solid #c00', padding: 8, marginBottom: 8 }}>
-          <strong>
-            {p.athleteName} · {APPARATUS_NAME[p.apparatus]}:
-          </strong>{' '}
-          {p.message}
-          {p.status === 'conflict' && (
-            <>
-              {' '}
-              Their score: {p.current ? scoreResult(p.current).averageScore.toFixed(3) : '–'}. Yours: {calculateScore(p.inputs, g.judgeFormat).averageScore.toFixed(3)}.{' '}
-              <button onClick={() => overwrite(p.key)}>Overwrite with mine</button> <button onClick={() => discard(p.key)}>Keep theirs</button>
-            </>
-          )}
-          {p.status === 'error' && <button onClick={() => discard(p.key)}>Dismiss</button>}
+      <div className="page-head">
+        <div>
+          <h1>{g.label}</h1>
+          <p className="lede">
+            Scoring the {STAGE_NAME[stage].toLowerCase()}, {g.judgeFormat === '3_judge' ? '3 judges' : '4 judges and a superior judge'}
+          </p>
         </div>
-      ))}
+        <GroupStatus group={g} />
+      </div>
 
-      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-        <thead>
-          <tr style={{ textAlign: 'left' }}>
-            <th>Athlete</th>
-            <th>Team</th>
-            {apps.map((a) => (
-              <th key={a}>{APPARATUS_NAME[a]}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {entries.data
-            .filter((e) => apps.some((a) => qualified(e, a)))
-            .sort((a, b) => a.team.localeCompare(b.team) || a.athleteName.localeCompare(b.athleteName))
-            .map((e) => (
-              <tr key={e.id} style={{ borderTop: '1px solid #eee' }}>
-                <td>{e.athleteName}</td>
-                <td>{e.team}</td>
+      {isOrganiser && <OrganiserPanel compId={compId} groupId={groupId} group={g} stage={stage} isAdmin={claims.admin === true} />}
+      <div className="stack" style={{ marginBottom: 16 }}>
+        {!g.formatSubmitted && <p className="notice">Scoring opens once the organiser sets the judge format for this group.</p>}
+        {g.locked[stage] && <p className="notice">This stage is locked. Scores can't be changed.</p>}
+        {problems.map((p) => (
+          <div key={p.key} className="notice notice-error" role="alert">
+            <p>
+              <b>
+                {p.athleteName}, {APPARATUS_NAME[p.apparatus]}:
+              </b>{' '}
+              {p.message}
+            </p>
+            {p.status === 'conflict' && (
+              <>
+                <p style={{ margin: '6px 0 10px' }}>
+                  Their score <span className="num">{p.current ? scoreResult(p.current).averageScore.toFixed(3) : '–'}</span>, yours{' '}
+                  <span className="num">{calculateScore(p.inputs, g.judgeFormat).averageScore.toFixed(3)}</span>.
+                </p>
+                <div className="btn-row">
+                  <button className="btn btn-small btn-danger" onClick={() => overwrite(p.key)}>
+                    Overwrite with mine
+                  </button>
+                  <button className="btn btn-small btn-quiet" onClick={() => discard(p.key)}>
+                    Keep theirs
+                  </button>
+                </div>
+              </>
+            )}
+            {p.status === 'error' && (
+              <button className="btn btn-small btn-quiet" style={{ marginTop: 8 }} onClick={() => discard(p.key)}>
+                Dismiss
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="empty">{stage === 'comp1' ? 'No athletes registered in this group yet.' : 'No qualifiers in this final.'}</p>
+      ) : (
+        <div className="score-list">
+          {rows.map((e) => (
+            <div className="score-row" key={e.id}>
+              <div className="athlete">
+                <b>{e.athleteName}</b>
+                <small>{e.team}</small>
+              </div>
+              <div className="score-chips">
                 {apps.map((a) => {
-                  if (!qualified(e, a) || (a === 'H' && !isHangingEligible(e, comp.data!.groupConfigs))) return <td key={a}>–</td>;
+                  if (!qualified(e, a)) return null;
                   const s = scoreById.get(scoreId(e.id, stage, a));
                   const p = pendingByKey.get(`${e.id}/${stage}/${a}`);
+                  const cls = p ? 'chip pending' : s ? 'chip' : 'chip todo';
+                  const value = p ? calculateScore(p.inputs, g.judgeFormat).averageScore.toFixed(3) : s ? scoreResult(s).averageScore.toFixed(3) : 'Score';
                   return (
-                    <td key={a}>
-                      <button onClick={() => setEditing({ entry: e, apparatus: a, existing: s })} style={{ minWidth: 80 }}>
-                        {p ? `${calculateScore(p.inputs, g.judgeFormat).averageScore.toFixed(3)} ⏳` : s ? scoreResult(s).averageScore.toFixed(3) : 'Score'}
-                      </button>
-                    </td>
+                    <button
+                      key={a}
+                      className={cls}
+                      disabled={!g.formatSubmitted || !!g.locked[stage]}
+                      onClick={() => setEditing({ entry: e, apparatus: a, existing: s })}
+                      aria-label={`${APPARATUS_NAME[a]} for ${e.athleteName}: ${p ? `${value}, waiting to sync` : s ? value : 'not scored'}`}
+                    >
+                      <small>{APPARATUS_NAME[a]}</small>
+                      <span className={s || p ? 'num' : ''}>{value}</span>
+                    </button>
                   );
                 })}
-              </tr>
-            ))}
-        </tbody>
-      </table>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className={`syncbar${!online ? ' offline' : waiting ? ' waiting' : ''}`} role="status">
+        {!online ? `Offline. ${waiting} score${waiting === 1 ? '' : 's'} saved on this device` : waiting ? `${waiting} score${waiting === 1 ? '' : 's'} waiting to sync` : 'All scores synced'}
+      </div>
 
       {editing && (
         <ScoreForm
           key={`${editing.entry.id}/${editing.apparatus}`}
-          title={`${editing.entry.athleteName} · ${APPARATUS_NAME[editing.apparatus]}`}
+          athlete={editing.entry.athleteName}
+          team={editing.entry.team}
+          apparatus={APPARATUS_NAME[editing.apparatus]}
           format={g.judgeFormat}
           initial={editing.existing?.inputs ?? {}}
           onCancel={() => setEditing(null)}
@@ -159,12 +220,14 @@ export function ScoringConsole() {
           }}
         />
       )}
-    </section>
+    </>
   );
 }
 
 function ScoreForm(props: {
-  title: string;
+  athlete: string;
+  team: string;
+  apparatus: string;
   format: Group['judgeFormat'];
   initial: ScoreInputs;
   onSave: (i: ScoreInputs) => void;
@@ -176,44 +239,62 @@ function ScoreForm(props: {
   const fields = FIELDS.filter((f) => !(f.fourOnly && props.format === '3_judge'));
   const inputs: ScoreInputs = Object.fromEntries(fields.map((f) => [f.key, vals[f.key] === '' || vals[f.key] == null ? undefined : Number(vals[f.key])]));
   const preview = calculateScore(inputs, props.format);
-  const missing = fields.filter((f) => f.key !== 'deductions' && f.key !== 'time' && inputs[f.key] == null);
+  const missing = fields.filter((f) => !f.optional && inputs[f.key] == null);
+  const outOfRange = fields.filter((f) => inputs[f.key] != null && (inputs[f.key]! < 0 || inputs[f.key]! > f.max));
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onCancel();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [props]);
 
   return (
-    <div role="dialog" aria-label={props.title} style={{ position: 'fixed', inset: 0, background: '#0006', display: 'grid', placeItems: 'center' }}>
+    <div className="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && props.onCancel()}>
       <form
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${props.apparatus} score for ${props.athlete}`}
         onSubmit={(e) => {
           e.preventDefault();
-          if (missing.length === 0) props.onSave(inputs);
+          if (missing.length === 0 && outOfRange.length === 0) props.onSave(inputs);
         }}
-        style={{ background: '#fff', padding: 20, borderRadius: 12, minWidth: 320, display: 'grid', gap: 8 }}
       >
-        <h2 style={{ margin: 0 }}>{props.title}</h2>
-        <p style={{ margin: 0, color: '#666' }}>{props.format === '3_judge' ? '3 judges' : '4 judges + superior'}</p>
-        {fields.map((f) => (
-          <label key={f.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-            {f.label}
-            <input
-              type="number"
-              inputMode="decimal"
-              step="0.01"
-              min="0"
-              value={vals[f.key] ?? ''}
-              onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })}
-              style={{ width: 100, fontSize: 18 }}
-            />
-          </label>
-        ))}
-        <p style={{ fontSize: 20, margin: '8px 0' }}>
-          Score: <strong>{preview.complete ? preview.averageScore.toFixed(3) : '–'}</strong>
-          {preview.timeDeduction > 0 && <small> (time −{preview.timeDeduction.toFixed(2)})</small>}
-        </p>
-        {missing.length > 0 && <p style={{ color: '#a00', margin: 0 }}>Needed: {missing.map((m) => m.label).join(', ')}</p>}
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button type="button" onClick={props.onCancel}>
+        <div>
+          <h2>{props.athlete}</h2>
+          <p className="lede" style={{ marginTop: 2 }}>
+            {props.team}, {props.apparatus}
+          </p>
+        </div>
+        <div className="sheet-total" aria-live="polite">
+          <span>{preview.timeDeduction > 0 ? `Score (time −${preview.timeDeduction.toFixed(2)})` : 'Score'}</span>
+          <span className="num">{preview.complete ? preview.averageScore.toFixed(3) : '–'}</span>
+        </div>
+        <div className="marks">
+          {fields.map((f, i) => (
+            <label key={f.key} className="field">
+              <span>{f.label}</span>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                max={f.max}
+                autoFocus={i === 0}
+                value={vals[f.key] ?? ''}
+                onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })}
+                aria-invalid={outOfRange.includes(f)}
+              />
+            </label>
+          ))}
+        </div>
+        {outOfRange.length > 0 && <p className="notice notice-error">Marks must be between 0 and 10, and time under 600 seconds.</p>}
+        <div className="btn-row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn-quiet" onClick={props.onCancel}>
             Cancel
           </button>
-          <button type="submit" disabled={missing.length > 0}>
-            Save
+          <button type="submit" className="btn" disabled={missing.length > 0 || outOfRange.length > 0}>
+            {missing.length > 0 ? `Enter ${missing[0]!.label.toLowerCase()}` : 'Save score'}
           </button>
         </div>
       </form>
@@ -223,37 +304,65 @@ function ScoreForm(props: {
 
 function OrganiserPanel({ compId, groupId, group, stage, isAdmin }: { compId: string; groupId: string; group: Group; stage: Stage; isAdmin: boolean }) {
   const [fmt, setFmt] = useState(group.judgeFormat);
+  const [emails, setEmails] = useState('');
   const [msg, setMsg] = useState('');
-  const run = async (action: () => Promise<unknown>, confirmText?: string) => {
+  const run = async (action: () => Promise<unknown>, confirmText?: string, done?: string) => {
     if (confirmText && !window.confirm(confirmText)) return;
     setMsg('');
     try {
       await action();
+      if (done) setMsg(done);
     } catch (e) {
       setMsg((e as Error).message);
     }
   };
+  const stageName = STAGE_NAME[stage].toLowerCase();
   return (
-    <div style={{ border: '1px solid #ccc', borderRadius: 8, padding: 10, marginBottom: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-      <strong>Organiser</strong>
+    <div className="organiser">
       {!group.formatSubmitted ? (
         <>
-          <select value={fmt} onChange={(e) => setFmt(e.target.value as Group['judgeFormat'])}>
-            <option value="standard">4 judges + superior</option>
+          <select value={fmt} onChange={(e) => setFmt(e.target.value as Group['judgeFormat'])} aria-label="Judge format">
+            <option value="standard">4 judges and a superior judge</option>
             <option value="3_judge">3 judges</option>
           </select>
-          <button onClick={() => run(() => submitJudgeFormat(compId, groupId, fmt))}>Submit format</button>
+          <button className="btn btn-small" onClick={() => run(() => submitJudgeFormat(compId, groupId, fmt), 'Start scoring with this format? Registered athletes can no longer be edited after this.')}>
+            Start scoring
+          </button>
         </>
+      ) : !group.locked[stage] ? (
+        <button
+          className="btn btn-small"
+          onClick={() => run(() => lockStage(compId, groupId, stage), stage === 'comp1' ? 'Lock qualification? This picks the finalists.' : `Lock the ${stageName}?`)}
+        >
+          Lock {stageName}
+        </button>
       ) : (
-        <span>Format: {group.judgeFormat === '3_judge' ? '3 judges' : '4 judges + superior'}</span>
+        isAdmin && (
+          <button className="btn btn-small btn-quiet" onClick={() => run(() => unlockStage(compId, groupId, stage), `Unlock the ${stageName}? This is recorded in the audit log.`)}>
+            Unlock {stageName}
+          </button>
+        )
       )}
-      {!group.locked[stage] ? (
-        <button onClick={() => run(() => lockStage(compId, groupId, stage), stage === 'comp1' ? 'Lock qualification? This picks the qualifiers.' : `Lock ${stage}?`)}>Lock {stage}</button>
-      ) : (
-        isAdmin && <button onClick={() => run(() => unlockStage(compId, groupId, stage), `Unlock ${stage}? This is recorded in the audit log.`)}>Unlock {stage}</button>
+      {group.phase === 'finals_scoring' && !group.declared.comp2 && (
+        <button className="btn btn-small btn-quiet" onClick={() => run(() => declareStage(compId, groupId, 'comp2'))}>
+          Show final standings
+        </button>
       )}
-      {group.phase === 'finals_scoring' && !group.declared.comp2 && <button onClick={() => run(() => declareStage(compId, groupId, 'comp2'))}>Show final results</button>}
-      {msg && <span role="alert" style={{ color: '#a00' }}>{msg}</span>}
+      <span style={{ display: 'flex', gap: 8, flex: '1 1 260px' }}>
+        <input placeholder="Scorer emails, separated by commas" value={emails} onChange={(e) => setEmails(e.target.value)} aria-label="Scorer emails" />
+        <button
+          className="btn btn-small btn-quiet"
+          disabled={!emails.trim()}
+          onClick={() => run(() => setScorers(compId, groupId, emails.split(',')), undefined, 'Scorers assigned.')}
+        >
+          Assign
+        </button>
+      </span>
+      {msg && (
+        <p className={msg === 'Scorers assigned.' ? 'notice notice-ok' : 'notice notice-error'} style={{ flexBasis: '100%' }}>
+          {msg}
+        </p>
+      )}
     </div>
   );
 }

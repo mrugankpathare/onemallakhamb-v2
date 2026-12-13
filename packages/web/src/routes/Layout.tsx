@@ -1,22 +1,31 @@
-import { Link, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 
 export function Layout() {
-  const { user, signIn, signOut } = useAuth();
+  const { user, claims, signIn, signOut } = useAuth();
+  const canCreate = claims.admin || claims.state_admin || claims.organizer;
   return (
-    <div style={{ fontFamily: 'system-ui, sans-serif', maxWidth: 960, margin: '0 auto', padding: 16 }}>
-      <header style={{ display: 'flex', gap: 16, alignItems: 'baseline', marginBottom: 24 }}>
-        <Link to="/" style={{ fontWeight: 800, fontSize: 20, textDecoration: 'none', color: 'inherit' }}>
-          OneMallakhamb
-        </Link>
-        <nav style={{ display: 'flex', gap: 12 }}>
-          <Link to="/new">New competition</Link>
-          <Link to="/profile">Profile</Link>
-          <Link to="/admin">Admin</Link>
-          {user ? <button onClick={signOut}>Sign out</button> : <button onClick={signIn}>Sign in</button>}
-        </nav>
+    <>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <Link to="/" className="wordmark" aria-label="OneMallakhamb home">
+            <span className="pole-mark" aria-hidden="true" />
+            OneMallakhamb
+          </Link>
+          <nav className="topnav" aria-label="Main">
+            {canCreate && (
+              <NavLink to="/new" className="hide-sm">
+                New competition
+              </NavLink>
+            )}
+            {claims.admin && <NavLink to="/admin">Admin</NavLink>}
+            {user ? <button onClick={signOut}>Sign out</button> : <button onClick={signIn}>Sign in</button>}
+          </nav>
+        </div>
       </header>
-      <Outlet />
-    </div>
+      <main className="page">
+        <Outlet />
+      </main>
+    </>
   );
 }
